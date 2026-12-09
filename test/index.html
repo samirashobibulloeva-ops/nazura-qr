@@ -11,11 +11,127 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&display=swap"
     />
-    <link rel="stylesheet" href="./main.css?v=mx9jx3nh" />
+    <link rel="stylesheet" href="./main.css?v=mx1209a" />
+    <script>
+      // Siparişlerim: bu telefondan verilen siparişler (aktif + geçmiş) bu telefonda saklanır.
+      // Site kodu değiştirilmeden çalışır: sipariş oluşturma isteği yakalanır, durum sunucudan okunur.
+      (function () {
+        var KEY = "nz-myorders", API = { base: "", headers: null };
+        var FINAL = { delivered: 1, served: 1, done: 1, rejected: 1, cancelled: 1, payment_failed: 1 };
+        var LBL = { pending_payment: "Ödeme bekleniyor", paid: "Onay bekliyor", accepted: "Hazırlanıyor", ready: "Hazır", on_way: "Yolda", delivered: "Teslim edildi", served: "Servis edildi", done: "Tamamlandı", rejected: "Reddedildi", cancelled: "İptal edildi", payment_failed: "Ödeme başarısız" };
+        function load() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
+        function save(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 60))); } catch (e) {} draw(); }
+        function upsert(o) {
+          var a = load(), i = a.findIndex(function (x) { return x.id === o.id; });
+          if (i >= 0) a[i] = Object.assign({}, a[i], o); else a.unshift(o);
+          a.sort(function (x, y) { return (y.t || 0) - (x.t || 0); });
+          save(a);
+        }
+        function hdrs(h) {
+          var o = {};
+          if (!h) return o;
+          if (typeof Headers !== "undefined" && h instanceof Headers) h.forEach(function (v, k) { o[k] = v; });
+          else for (var k in h) o[k] = h[k];
+          return o;
+        }
+        var of = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          var url = typeof input === "string" ? input : (input && input.url) || "";
+          var m = url.match(/\/rest\/v1\/rpc\/(create_qr_order|create_delivery_order|get_qr_order)\b/);
+          if (url.indexOf("/rest/v1/") > 0 && init && init.headers) { API.base = url.split("/rest/v1/")[0]; API.headers = hdrs(init.headers); }
+          var p = of(input, init);
+          if (!m) return p;
+          var body = {};
+          try { body = JSON.parse((init && init.body) || "{}"); } catch (e) {}
+          return p.then(function (r) {
+            if (r.ok) r.clone().json().then(function (j) {
+              if (m[1] === "get_qr_order") { if (j && j.id) keep(j); return; }
+              var id = j && (j.orderId || j.order_id || j.id);
+              if (!id) return;
+              upsert({ id: id, t: Date.now(), kind: m[1] === "create_qr_order" ? "masa" : "paket", table: body.p_table || "", status: "paid" });
+              setTimeout(function () { refresh(id); }, 1200);
+            }).catch(function () {});
+            return r;
+          });
+        };
+        function keep(j) {
+          var a = load(), had = a.find(function (x) { return x.id === j.id; });
+          upsert({ id: j.id, t: had ? had.t : (j.created_at ? Date.parse(j.created_at) : Date.now()), kind: j.kind || (j.table ? "masa" : "paket"), table: j.table || "", code: j.code || "", status: j.status || "", total: (+j.total || 0) + (+j.fee || 0), items: (j.items || []).map(function (x) { return { n: x.name || x.n || "", q: x.qty || x.q || 1 }; }) });
+        }
+        function refresh(id) {
+          if (!API.base || !API.headers) return Promise.resolve();
+          return of(API.base + "/rest/v1/rpc/get_qr_order", { method: "POST", headers: Object.assign({}, API.headers, { "Content-Type": "application/json" }), body: JSON.stringify({ p_id: id }) })
+            .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.id) keep(j); }).catch(function () {});
+        }
+        function refreshActive() {
+          load().filter(function (x) { return !FINAL[x.status] && Date.now() - (x.t || 0) < 2 * 86400000; }).slice(0, 5).forEach(function (x) { refresh(x.id); });
+        }
+        setInterval(refreshActive, 20000);
+
+        // ---------- görünüm ----------
+        var css = document.createElement("style");
+        css.textContent = ".mo-fab{position:fixed;left:14px;bottom:16px;z-index:9998;display:flex;align-items:center;gap:8px;padding:11px 15px;border-radius:999px;border:0;background:#0d4f40;color:#fff;font:600 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.22);cursor:pointer}" +
+          ".mo-fab b{background:#fff;color:#0d4f40;border-radius:999px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 6px}" +
+          ".mo-scrim{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center}" +
+          ".mo-sheet{background:#fff;width:100%;max-width:520px;max-height:82vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px 24px;font:15px/1.4 system-ui,-apple-system,sans-serif;color:#1b1f1d}" +
+          ".mo-sheet h2{font-size:19px;margin:0 0 4px}.mo-sheet h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#6b726e;margin:16px 0 8px}" +
+          ".mo-row{display:block;width:100%;text-align:left;border:1px solid #e3e6e3;background:#fafbfa;border-radius:14px;padding:12px;margin:0 0 8px;font:inherit;color:inherit;cursor:pointer}" +
+          ".mo-top{display:flex;justify-content:space-between;gap:8px;align-items:center}.mo-st{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:#e7f2ee;color:#0d4f40;white-space:nowrap}" +
+          ".mo-st.f{background:#eef0ee;color:#5d645f}.mo-st.bad{background:#fbe9e7;color:#b3261e}.mo-sub{font-size:13px;color:#6b726e;margin-top:3px}.mo-x{float:right;border:0;background:#eef0ee;border-radius:999px;width:34px;height:34px;font-size:18px;cursor:pointer}";
+        document.head.appendChild(css);
+        var fab;
+        function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+        function money(n) { return n ? (n / 100).toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + " ₺" : ""; } // sunucuda kuruş olarak
+        function when(t) { var d = new Date(t); return d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" }) + " " + d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }); }
+        function row(x) {
+          var cls = FINAL[x.status] ? (/rejected|cancelled|payment_failed/.test(x.status) ? "bad" : "f") : "";
+          var items = (x.items || []).map(function (i) { return i.q + "× " + i.n; }).join(", ");
+          return '<button class="mo-row" data-mo="' + esc(x.id) + '"><div class="mo-top"><b>' + (x.code ? "#" + esc(x.code) : "Sipariş") + " · " + (x.kind === "masa" ? "Masa " + esc(x.table) : "Paket") + '</b><span class="mo-st ' + cls + '">' + esc(LBL[x.status] || x.status || "…") + '</span></div><div class="mo-sub">' + when(x.t) + (x.total ? " · " + money(x.total) : "") + "</div>" + (items ? '<div class="mo-sub">' + esc(items) + "</div>" : "") + "</button>";
+        }
+        function open() {
+          refreshActive();
+          var a = load(), act = a.filter(function (x) { return !FINAL[x.status]; }), past = a.filter(function (x) { return FINAL[x.status]; });
+          var s = document.createElement("div");
+          s.className = "mo-scrim";
+          s.innerHTML = '<div class="mo-sheet" role="dialog" aria-label="Siparişlerim"><button class="mo-x" aria-label="Kapat">×</button><h2>Siparişlerim</h2><div class="mo-sub">Bu telefondan verdiğiniz siparişler</div>' +
+            (act.length ? "<h3>Aktif (" + act.length + ")</h3>" + act.map(row).join("") : "") +
+            (past.length ? "<h3>Geçmiş siparişler</h3>" + past.map(row).join("") : "") +
+            (!a.length ? '<p class="mo-sub">Henüz sipariş yok.</p>' : "") + "</div>";
+          s.addEventListener("click", function (e) {
+            var b = e.target.closest("[data-mo]");
+            if (b) { location.hash = "#/siparis/" + b.getAttribute("data-mo"); s.remove(); return; }
+            if (e.target === s || e.target.closest(".mo-x")) s.remove();
+          });
+          document.body.appendChild(s);
+        }
+        function draw() {
+          if (!document.body) return;
+          var a = load(), n = a.filter(function (x) { return !FINAL[x.status]; }).length;
+          var foto = /[?&]foto=/.test(location.search);
+          if (!a.length || foto) { if (fab) fab.hidden = true; return; }
+          if (!fab) { fab = document.createElement("button"); fab.className = "mo-fab"; fab.addEventListener("click", open); document.body.appendChild(fab); }
+          fab.hidden = false;
+          fab.innerHTML = "Siparişlerim" + (n ? " <b>" + n + "</b>" : "");
+        }
+        // sepet çubuğu gibi alttaki sabit bir şerit varsa düğmeyi onun üstüne kaldır
+        function lift() {
+          if (!fab || fab.hidden) return;
+          fab.style.visibility = "hidden";
+          var el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 6), f = el;
+          fab.style.visibility = "";
+          while (f && f !== document.body && f !== document.documentElement) { if (getComputedStyle(f).position === "fixed") break; f = f.parentElement; }
+          var top = f && f !== document.body && f !== document.documentElement ? f.getBoundingClientRect().top : window.innerHeight;
+          fab.style.bottom = Math.max(16, window.innerHeight - top + 10) + "px";
+        }
+        setInterval(lift, 600);
+        document.addEventListener("DOMContentLoaded", function () { draw(); setTimeout(refreshActive, 1500); });
+        window.addEventListener("hashchange", draw);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <noscript>Menüyü görmek için JavaScript'i açın.</noscript>
-    <script type="module" src="./main.js?v=mx9jx3nh"></script>
+    <script type="module" src="./main.js?v=mx1209a"></script>
   </body>
 </html>
