@@ -132,6 +132,45 @@
   <body>
     <div id="root"></div>
     <noscript>Menüyü görmek için JavaScript'i açın.</noscript>
+    <script>
+      // Yoğunluk uyarısı: restoran "Yoğunluğu al" dediğinde sayfanın üstünde "gecikme olabilir" şeridi görünür.
+      // Bilgi get_shop_info cevabındaki delivery.busy_until (ms) alanından okunur; dakikada bir yenilenir.
+      (function () {
+        var until = 0, base = "", hd = null, timer = null;
+        function hdrs(h) { var o = {}; if (!h) return o; if (typeof Headers !== "undefined" && h instanceof Headers) h.forEach(function (v, k) { o[k] = v; }); else for (var k in h) o[k] = h[k]; return o; }
+        function draw() {
+          var on = until > Date.now(), el = document.getElementById("nz-busy");
+          if (!on) { if (el) el.remove(); document.documentElement.style.removeProperty("--nz-busy-h"); return; }
+          if (!el) {
+            el = document.createElement("div");
+            el.id = "nz-busy";
+            el.setAttribute("role", "status");
+            el.style.cssText = "position:sticky;top:0;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:center;padding:10px 14px;background:#fff3d6;color:#6b4500;font:600 14px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;border-bottom:1px solid #f3c74a";
+            el.innerHTML = '<span style="font-size:18px">⏳</span><span>Restoranımız şu an yoğun. Siparişiniz biraz gecikebilir, anlayışınız için teşekkür ederiz.</span>';
+            (document.body || document.documentElement).prepend(el);
+          }
+          clearTimeout(timer);
+          timer = setTimeout(draw, Math.min(until - Date.now() + 500, 60000));
+        }
+        function take(j) { try { var d = j && j.delivery; until = d && +d.busy_until > 0 ? +d.busy_until : 0; } catch (e) { until = 0; } if (document.body) draw(); else document.addEventListener("DOMContentLoaded", draw); }
+        var of = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          var url = typeof input === "string" ? input : (input && input.url) || "";
+          var p = of(input, init);
+          if (/\/rest\/v1\/rpc\/get_shop_info\b/.test(url)) {
+            base = url.split("/rest/v1/")[0];
+            hd = hdrs((init && init.headers) || (input && input.headers));
+            p.then(function (r) { if (r.ok) r.clone().json().then(take).catch(function () {}); }).catch(function () {});
+          }
+          return p;
+        };
+        setInterval(function () {
+          if (!base || !hd || document.hidden) return;
+          of(base + "/rest/v1/rpc/get_shop_info", { method: "POST", headers: hd, body: JSON.stringify({ p_table: null }) })
+            .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j) take(j); }).catch(function () {});
+        }, 60000);
+      })();
+    </script>
     <script type="module" src="./main.js?v=mx1209a"></script>
   </body>
 </html>
